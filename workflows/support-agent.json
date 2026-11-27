@@ -1,0 +1,638 @@
+{
+  "name": "Svitlo Home — AI Support Agent",
+  "nodes": [
+    {
+      "id": "5c6ca346-07e9-5f82-8c91-50363d44a677",
+      "name": "Telegram Trigger",
+      "type": "n8n-nodes-base.telegramTrigger",
+      "typeVersion": 1.5,
+      "position": [
+        0,
+        300
+      ],
+      "parameters": {
+        "updates": [
+          "message"
+        ],
+        "additionalFields": {}
+      },
+      "credentials": {
+        "telegramApi": {
+          "id": "",
+          "name": "Telegram Bot"
+        }
+      },
+      "webhookId": "f88a7418-dc20-5014-b4e6-2ae756b4458e"
+    },
+    {
+      "id": "a3658b52-47f9-5bbb-b485-80b8f15335bb",
+      "name": "Config",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        300
+      ],
+      "parameters": {
+        "jsCode": "// === EDIT THESE SETTINGS ===\nconst config = {\n  \"companyName\": \"Svitlo Home\",\n  \"operatorChatId\": \"PUT_OPERATOR_CHAT_ID_HERE\",\n  \"sheetId\": \"PUT_GOOGLE_SHEET_ID_HERE\",\n  \"knowledgeBase\": \"# Svitlo Home — knowledge base (fictional demo store)\\n\\nSvitlo Home is a made-up online shop that sells lamps and home lighting.\\nIt exists only to demonstrate the support agent. Replace this file with\\nyour own company's FAQ.\\n\\n## Company\\n- Online-only store, no physical showroom.\\n- Support hours with a human operator: Monday–Friday, 09:00–18:00 (Kyiv time).\\n  The AI assistant answers 24/7.\\n- Contact email: support@svitlo-home.example\\n\\n## Products\\n- Categories: ceiling lamps, desk lamps, floor lamps, LED strips, smart bulbs.\\n- All lamps use standard E27 or E14 sockets unless the product page says otherwise.\\n- Smart bulbs work with the Svitlo Home mobile app (iOS and Android) over Wi-Fi 2.4 GHz.\\n  They do not support 5 GHz Wi-Fi.\\n- Warranty: 24 months for lamps, 12 months for LED strips and smart bulbs.\\n\\n## Ordering and payment\\n- Orders are placed on the website only.\\n- Payment methods: bank card on the website, Apple Pay / Google Pay, cash on delivery.\\n- Cash on delivery adds a carrier fee that the carrier charges directly.\\n- A customer can change or cancel an order free of charge before it is shipped.\\n  After shipping, the order can only be returned (see Returns).\\n\\n## Delivery\\n- Shipping across Ukraine by Nova Poshta: 1–3 working days after dispatch.\\n- Orders placed before 14:00 on a working day are dispatched the same day.\\n- Free delivery for orders over 2,000 UAH. Below that the carrier's standard rate applies.\\n- International delivery is not available.\\n\\n## Returns and exchanges\\n- Return or exchange within 14 days after receiving the parcel.\\n- The item must be unused, in its original packaging, with all accessories.\\n- Defective items: covered by warranty; the store pays return shipping.\\n- Non-defective returns: the customer pays return shipping.\\n- Refunds go back to the original payment method within 7 working days after the item arrives.\\n\\n## Common technical questions\\n- Smart bulb won't connect: make sure the phone is on a 2.4 GHz network, then reset the bulb\\n  by switching it on and off 5 times (on-off-on-off-on) until it blinks.\\n- LED strip flickers: usually an underpowered supply; use the power adapter from the kit.\\n- Lamp doesn't turn on: check the bulb in another lamp first; if the lamp itself is faulty,\\n  it is a warranty case.\\n\\n## What the assistant cannot do (always hand over to a human)\\n- Look up a specific order, its status or tracking number.\\n- Change or cancel an order, issue a refund, or promise compensation.\\n- Handle complaints, damaged parcels, or anything legal.\\n- Answer anything not covered in this document.\\n\"\n};\n// === END OF SETTINGS ===\n\nreturn $input.all().map(item => ({ json: { ...item.json, config } }));\n"
+      }
+    },
+    {
+      "id": "5044b988-8ff9-524d-826d-b3cecd710bdd",
+      "name": "Route Message",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        440,
+        300
+      ],
+      "parameters": {
+        "jsCode": "// Turns a raw Telegram update into one clean item and decides where it goes.\n// route 0 = operator reply (/reply <chatId> <text>), 1 = /start, 2 = customer question.\nconst results = [];\nfor (const item of $input.all()) {\n  const message = item.json.message;\n  if (!message || !message.text) continue; // ignore stickers, photos, edits\n\n  const config = item.json.config;\n  const chatId = String(message.chat.id);\n  const text = message.text.trim();\n  const isOperator = chatId === String(config.operatorChatId);\n  const user = [message.from.first_name, message.from.last_name].filter(Boolean).join(' ')\n    || message.from.username || 'Customer';\n\n  let route;\n  if (isOperator && text.startsWith('/reply')) route = 0;\n  else if (isOperator) continue; // other chatter in the operator chat is not for the bot\n  else if (text === '/start') route = 1;\n  else route = 2;\n\n  results.push({ json: { route, chatId, user, text, config } });\n}\nreturn results;\n"
+      }
+    },
+    {
+      "id": "8f9c02e8-9274-5a03-aee4-16f40f607dad",
+      "name": "Switch",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.5,
+      "position": [
+        660,
+        300
+      ],
+      "parameters": {
+        "mode": "expression",
+        "numberOutputs": 3,
+        "output": "={{ $json.route }}"
+      }
+    },
+    {
+      "id": "a83e8ef2-5b61-562e-b470-d6984391afc9",
+      "name": "Parse /reply",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        900,
+        60
+      ],
+      "parameters": {
+        "jsCode": "// Operator writes: /reply 123456789 Your order has been shipped today.\nconst results = [];\nfor (const item of $input.all()) {\n  const match = item.json.text.match(/^\\/reply\\s+(-?\\d+)\\s+([\\s\\S]+)$/);\n  if (!match) {\n    results.push({ json: { ...item.json, valid: false,\n      replyText: 'Format: /reply <chat_id> <message>' } });\n    continue;\n  }\n  results.push({ json: { ...item.json, valid: true,\n    targetChatId: match[1], replyText: match[2].trim() } });\n}\nreturn results;\n"
+      }
+    },
+    {
+      "id": "e220201d-b0f8-51e7-b417-801bb8282048",
+      "name": "Forward to Customer",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        1120,
+        60
+      ],
+      "parameters": {
+        "chatId": "={{ $json.valid ? $json.targetChatId : $json.chatId }}",
+        "text": "={{ $json.replyText }}",
+        "additionalFields": {
+          "appendAttribution": false
+        }
+      },
+      "credentials": {
+        "telegramApi": {
+          "id": "",
+          "name": "Telegram Bot"
+        }
+      }
+    },
+    {
+      "id": "6f41c2cc-79b7-5b58-bb28-bd16e632c992",
+      "name": "Send Welcome",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        900,
+        260
+      ],
+      "parameters": {
+        "chatId": "={{ $json.chatId }}",
+        "text": "=Hi {{ $json.user }}! I'm the {{ $json.config.companyName }} assistant. Ask me about delivery, payment, returns or our products. If I can't help, I'll pass you to a person.",
+        "additionalFields": {
+          "appendAttribution": false
+        }
+      },
+      "credentials": {
+        "telegramApi": {
+          "id": "",
+          "name": "Telegram Bot"
+        }
+      }
+    },
+    {
+      "id": "982654ff-042f-51ff-91fb-bcb1009037a3",
+      "name": "Support Agent",
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 3.1,
+      "position": [
+        900,
+        480
+      ],
+      "parameters": {
+        "promptType": "define",
+        "text": "={{ $json.text }}",
+        "hasOutputParser": true,
+        "options": {
+          "systemMessage": "=You are the customer support assistant of the online store described in the knowledge base below. You talk to customers in a Telegram chat.\n\nHow to answer:\n- Answer only from the knowledge base. Never invent prices, dates, policies, discounts or product details.\n- Reply in the customer's language (Ukrainian, English, German or any other).\n- Be short and friendly: 1–4 sentences, plain text, no Markdown.\n- If the customer asks several things, answer each one you can.\n\nWhen to hand over to a human operator (set \"escalate\" to true):\n- The answer is not in the knowledge base.\n- The question needs order data: order status, tracking, changing or cancelling a specific order, refunds.\n- The customer complains, is angry, reports a damaged parcel, or mentions legal matters.\n- The customer asks for a human.\nWhen you hand over, tell the customer that an operator will reply in this chat during support hours, and still answer any part of the question you can.\n\nOutput format: return a JSON object with these fields:\n- \"reply\": the message to send to the customer.\n- \"category\": one of \"delivery\", \"payment\", \"returns\", \"product\", \"technical\", \"order\", \"complaint\", \"other\".\n- \"escalate\": true or false.\n- \"escalation_reason\": a short note for the operator when escalate is true, otherwise \"\".\n\nKnowledge base:\n{{ $json.config.knowledgeBase }}\n"
+        }
+      }
+    },
+    {
+      "id": "ae6ec53b-a479-55aa-b5ee-1c0ff06ee312",
+      "name": "Claude",
+      "type": "@n8n/n8n-nodes-langchain.lmChatAnthropic",
+      "typeVersion": 1.6,
+      "position": [
+        780,
+        720
+      ],
+      "parameters": {
+        "model": {
+          "__rl": true,
+          "mode": "id",
+          "value": "claude-haiku-5-5"
+        },
+        "options": {
+          "maxTokensToSample": 600,
+          "temperature": 0.2
+        }
+      },
+      "credentials": {
+        "anthropicApi": {
+          "id": "",
+          "name": "Anthropic"
+        }
+      }
+    },
+    {
+      "id": "e2dfa43d-460b-53a8-92f8-240dabd07595",
+      "name": "Gemini (free alternative)",
+      "type": "@n8n/n8n-nodes-langchain.lmChatGoogleGemini",
+      "typeVersion": 1.2,
+      "position": [
+        780,
+        900
+      ],
+      "parameters": {
+        "options": {
+          "temperature": 0.2
+        }
+      },
+      "credentials": {
+        "googlePalmApi": {
+          "id": "",
+          "name": "Google Gemini (free tier)"
+        }
+      }
+    },
+    {
+      "id": "abafb996-dbe2-51a1-9f71-020e8f9f7963",
+      "name": "Conversation Memory",
+      "type": "@n8n/n8n-nodes-langchain.memoryBufferWindow",
+      "typeVersion": 1.4,
+      "position": [
+        940,
+        720
+      ],
+      "parameters": {
+        "sessionIdType": "customKey",
+        "sessionKey": "={{ $('Route Message').item.json.chatId }}",
+        "contextWindowLength": 8
+      }
+    },
+    {
+      "id": "38ba7cba-68be-55a6-9ab3-272d0000d8fd",
+      "name": "Answer Format",
+      "type": "@n8n/n8n-nodes-langchain.outputParserStructured",
+      "typeVersion": 1.3,
+      "position": [
+        1100,
+        720
+      ],
+      "parameters": {
+        "schemaType": "fromJson",
+        "jsonSchemaExample": "{\n  \"reply\": \"Orders placed before 14:00 are dispatched the same day.\",\n  \"category\": \"delivery\",\n  \"escalate\": false,\n  \"escalation_reason\": \"\"\n}",
+        "autoFix": false
+      }
+    },
+    {
+      "id": "613b2416-a25b-5f39-a0ec-4c2ad6159bf8",
+      "name": "Collect Answer",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1260,
+        480
+      ],
+      "parameters": {
+        "jsCode": "// Puts the agent's structured answer next to the original message data.\nconst source = $('Route Message').all();\nreturn $input.all().map((item, i) => {\n  const answer = item.json.output || {};\n  return { json: {\n    ...source[i].json,\n    reply: answer.reply,\n    category: answer.category || 'other',\n    escalate: answer.escalate === true,\n    escalationReason: answer.escalation_reason || '',\n    timestamp: new Date().toISOString(),\n  } };\n});\n"
+      }
+    },
+    {
+      "id": "0f74053f-0ecb-5724-977c-63fcaee6b9d3",
+      "name": "Reply to Customer",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        1480,
+        480
+      ],
+      "parameters": {
+        "chatId": "={{ $json.chatId }}",
+        "text": "={{ $json.reply }}",
+        "additionalFields": {
+          "appendAttribution": false
+        }
+      },
+      "credentials": {
+        "telegramApi": {
+          "id": "",
+          "name": "Telegram Bot"
+        }
+      }
+    },
+    {
+      "id": "1b0b5d4f-81e7-51e7-954c-d978305e9b2a",
+      "name": "Log to Google Sheets",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        1700,
+        480
+      ],
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $('Collect Answer').item.json.config.sheetId }}"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Log"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "timestamp": "={{ $('Collect Answer').item.json.timestamp }}",
+            "chat_id": "={{ $('Collect Answer').item.json.chatId }}",
+            "user": "={{ $('Collect Answer').item.json.user }}",
+            "question": "={{ $('Collect Answer').item.json.text }}",
+            "answer": "={{ $('Collect Answer').item.json.reply }}",
+            "category": "={{ $('Collect Answer').item.json.category }}",
+            "escalated": "={{ $('Collect Answer').item.json.escalate }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "timestamp",
+              "displayName": "timestamp",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "chat_id",
+              "displayName": "chat_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "user",
+              "displayName": "user",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "question",
+              "displayName": "question",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "answer",
+              "displayName": "answer",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "category",
+              "displayName": "category",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "escalated",
+              "displayName": "escalated",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ]
+        },
+        "options": {}
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "",
+          "name": "Google Sheets"
+        }
+      }
+    },
+    {
+      "id": "dbfc81c7-d762-56db-8520-441fc0747439",
+      "name": "Needs Operator?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        1920,
+        480
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "5fab107a-9d3a-5f55-9b83-57386506321e",
+              "leftValue": "={{ $('Collect Answer').item.json.escalate }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      }
+    },
+    {
+      "id": "725bb6bf-3e93-5fab-a083-e507ced63460",
+      "name": "Notify Operator",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        2140,
+        400
+      ],
+      "parameters": {
+        "chatId": "={{ $('Collect Answer').item.json.config.operatorChatId }}",
+        "text": "=Handover needed\nCustomer: {{ $('Collect Answer').item.json.user }} (chat {{ $('Collect Answer').item.json.chatId }})\nCategory: {{ $('Collect Answer').item.json.category }}\nReason: {{ $('Collect Answer').item.json.escalationReason }}\n\nMessage:\n{{ $('Collect Answer').item.json.text }}\n\nReply with:\n/reply {{ $('Collect Answer').item.json.chatId }} your message",
+        "additionalFields": {
+          "appendAttribution": false
+        }
+      },
+      "credentials": {
+        "telegramApi": {
+          "id": "",
+          "name": "Telegram Bot"
+        }
+      }
+    },
+    {
+      "id": "f1f3ff5b-4720-5ab7-b01f-ccda5500092d",
+      "name": "Note: setup",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -40,
+        -120
+      ],
+      "parameters": {
+        "content": "## Setup\n1. Add credentials: Telegram, Google Sheets, and Claude **or** Gemini.\n2. Open **Config** and fill in `operatorChatId` and `sheetId`.\n3. The Google Sheet needs a tab named `Log` with headers:\n`timestamp, chat_id, user, question, answer, category, escalated`\n4. Activate the workflow.",
+        "width": 520,
+        "height": 260,
+        "color": 4
+      }
+    },
+    {
+      "id": "53b11788-8d36-51b7-b323-56fc0d2131b3",
+      "name": "Note: model",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        420,
+        660
+      ],
+      "parameters": {
+        "content": "## Language model\n**Claude** is connected by default.\nTo run for free, connect **Gemini (free alternative)** to the agent's *Chat Model* input instead (free API key from Google AI Studio).",
+        "width": 320,
+        "height": 300,
+        "color": 6
+      }
+    },
+    {
+      "id": "c1672e68-5ec2-5b15-abb0-031db5caed1b",
+      "name": "Note: operator",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        860,
+        -120
+      ],
+      "parameters": {
+        "content": "## Operator replies\nIn the operator chat: `/reply <chat_id> <text>` sends the text to that customer.",
+        "width": 420,
+        "height": 160,
+        "color": 5
+      }
+    }
+  ],
+  "connections": {
+    "Telegram Trigger": {
+      "main": [
+        [
+          {
+            "node": "Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Config": {
+      "main": [
+        [
+          {
+            "node": "Route Message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route Message": {
+      "main": [
+        [
+          {
+            "node": "Switch",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Switch": {
+      "main": [
+        [
+          {
+            "node": "Parse /reply",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Send Welcome",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Support Agent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse /reply": {
+      "main": [
+        [
+          {
+            "node": "Forward to Customer",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Claude": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Support Agent",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Conversation Memory": {
+      "ai_memory": [
+        [
+          {
+            "node": "Support Agent",
+            "type": "ai_memory",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Answer Format": {
+      "ai_outputParser": [
+        [
+          {
+            "node": "Support Agent",
+            "type": "ai_outputParser",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Support Agent": {
+      "main": [
+        [
+          {
+            "node": "Collect Answer",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Collect Answer": {
+      "main": [
+        [
+          {
+            "node": "Reply to Customer",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Reply to Customer": {
+      "main": [
+        [
+          {
+            "node": "Log to Google Sheets",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log to Google Sheets": {
+      "main": [
+        [
+          {
+            "node": "Needs Operator?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Needs Operator?": {
+      "main": [
+        [
+          {
+            "node": "Notify Operator",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {}
+}
