@@ -69,6 +69,23 @@ Open `https://<your-domain>`, create the n8n owner account, then:
 4. **Fill in Config** in both workflows: `operatorChatId` (the Telegram chat or group where operators work; [@userinfobot](https://t.me/userinfobot) shows your ID) and `sheetId` (the long ID in the sheet's URL).
 5. **Activate** both workflows and message your bot.
 
+### Use a different language model
+
+The agent's model is a separate sub-node on its *Chat Model* input, so the provider can be swapped without touching the rest of the workflow. Delete the **Claude** node, add another chat model node, connect it to *Chat Model*, and add its credential.
+
+| Option | Cost | Notes |
+|---|---|---|
+| Anthropic (Claude) | paid | default; reliable JSON output |
+| OpenAI, Mistral, DeepSeek, xAI Grok, Cohere | paid | built-in n8n nodes |
+| Google Gemini | free tier | key from Google AI Studio; node already included |
+| Groq | free tier | fast open models |
+| OpenRouter | some models free | one key gives access to many providers |
+| Ollama | free | runs the model on your own machine or server; needs a capable CPU/GPU |
+| AWS Bedrock, Google Vertex, Azure (Microsoft Foundry) | paid | for companies already on these clouds |
+| Any OpenAI-compatible API | varies | use the **OpenAI Chat Model** node with a custom *Base URL* in the credential |
+
+The agent must return strict JSON (`reply`, `category`, `escalate`, `escalation_reason`). Large models do this reliably. With small or local models, turn on **Auto-Fix** in the *Answer Format* node: n8n then asks the model to correct a malformed answer instead of failing the run.
+
 ### Use your own company
 
 Replace `knowledge-base/svitlo-home.md` with your FAQ, set `COMPANY_NAME` in `scripts/build_workflows.py`, and rebuild:
